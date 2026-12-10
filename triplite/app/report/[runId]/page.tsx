@@ -12,6 +12,7 @@ import {
   type Approval,
   type BlockedItem,
   type Finding,
+  type Report,
   type RunStatus,
   type Severity,
   type Ticket,
@@ -80,6 +81,115 @@ function describeTrigger(triggeredBy: TriggeredBy): string {
   return parts.length > 0 ? parts.join(", ") : "unknown";
 }
 
+type ApprovalStatus = "approved" | "rejected" | "skipped" | "pending";
+
+// The one place that decides an approval's state. The summary, the
+// "Needs your decision" card and each approval card's footer all use it, so
+// the 15-minute expiry rule (isExpired) is applied in exactly one way.
+function approvalState(approval: Approval, now: number): ApprovalStatus {
+  if (approval.status !== "pending") return approval.status;
+  return isExpired(approval.createdAt, now) ? "skipped" : "pending";
+}
+
+// plural(1, "step") -> "1 step"; plural(2, "step") -> "2 steps"
+function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
+}
+
+const SEVERITY_ORDER: Severity[] = ["Critical", "High", "Medium", "Low"];
+
+// First clause of the summary sentence, e.g. "Run finished in 12 steps."
+function runClause(status: RunStatus, steps: number | null): string {
+  const n = steps !== null ? plural(steps, "step") : null;
+  switch (status) {
+    case "completed":
+      return n ? `Run finished in ${n}.` : "Run finished.";
+    case "running":
+      return n ? `Run in progress, ${n} so far.` : "Run in progress.";
+    case "awaiting_approval":
+      return n ? `Run paused after ${n}.` : "Run paused.";
+    case "stopped":
+      return n ? `Run stopped after ${n}.` : "Run stopped.";
+    case "failed":
+      return n ? `Run failed after ${n}.` : "Run failed.";
+  }
+}
+
+// "1 verified High finding." or "3 verified findings (1 Critical, 2 High)."
+function verifiedClause(verified: Finding[]): string {
+  const counts = SEVERITY_ORDER.map(
+    (severity) => [severity, verified.filter((f) => f.severity === severity).length] as const,
+  ).filter(([, count]) => count > 0);
+  if (counts.length === 1) {
+    return `${plural(verified.length, `verified ${counts[0][0]} finding`)}.`;
+  }
+  const breakdown = counts.map(([severity, count]) => `${count} ${severity}`).join(", ");
+  return `${plural(verified.length, "verified finding")} (${breakdown}).`;
+}
+
+type Summary = {
+  lead: string;
+  details: string[];
+  verifiedCount: number;
+  blockedCount: number;
+  pending: Approval[];
+};
+
+// Builds the plain-language summary from data the page already loaded.
+// Any clause whose count is 0 is left out.
+function buildSummary(report: Report, now: number): Summary {
+  const verified = report.findings.filter((f) => f.verified);
+  const unverifiedCount = report.findings.length - verified.length;
+  const pending = report.approvals.filter((a) => approvalState(a, now) === "pending");
+  const skippedCount = report.approvals.filter((a) => approvalState(a, now) === "skipped").length;
+  const blockedCount = report.blocked.length;
+
+  const details: string[] = [];
+  if (verified.length > 0) details.push(verifiedClause(verified));
+  if (unverifiedCount > 0) {
+    details.push(
+      `${plural(unverifiedCount, "finding")} not yet verified.`,
+    );
+  }
+  if (blockedCount > 0) {
+    details.push(`${plural(blockedCount, "out-of-scope request")} blocked.`);
+  }
+  if (skippedCount > 0) {
+    details.push(`${plural(skippedCount, "approval")} skipped after 15 minutes with no answer.`);
+  }
+  details.push(
+    pending.length > 0
+      ? `${plural(pending.length, "action")} waiting for you.`
+      : "No decisions waiting.",
+  );
+
+  return {
+    lead: runClause(report.run.status, report.run.stepsUsed),
+    details,
+    verifiedCount: verified.length,
+    blockedCount,
+    pending,
+  };
+}
+
+// "POST /api/refunds, amount 500, booking 41". Uses up to 3 top-level text or
+// number fields of the JSON body; "booking_id" is shown as "booking".
+function requestLine(request: Approval["rawRequest"]): string {
+  const head = `${request.method} ${request.url}`;
+  let body: unknown;
+  try {
+    body = JSON.parse(request.body);
+  } catch {
+    return head;
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return head;
+  const fields = Object.entries(body)
+    .filter(([, value]) => typeof value === "string" || typeof value === "number")
+    .slice(0, 3)
+    .map(([key, value]) => `${key.replace(/_id$/, "").replaceAll("_", " ")} ${String(value)}`);
+  return [head, ...fields].join(", ");
+}
+
 export default function ReportPage({ params }: PageProps<"/report/[runId]">) {
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-7 px-5 py-10 sm:px-6">
@@ -100,9 +210,13 @@ async function Report({ params }: { params: Promise<{ runId: string }> }) {
 
   const now = report.fetchedAt;
   const { run } = report;
+  const summary = buildSummary(report, now);
 
   return (
     <>
+      <SummaryCard summary={summary} />
+      {summary.pending.length > 0 && <DecisionCard pending={summary.pending} />}
+
       <section className="flex flex-col gap-3 rounded-[14px] border border-border bg-card px-5 py-4">
         <div className="flex flex-wrap items-center gap-3">
           <Pill tone={STATUS_TONE[run.status]}>{statusLabel(run.status)}</Pill>
@@ -153,6 +267,62 @@ async function Report({ params }: { params: Promise<{ runId: string }> }) {
         </Section>
       )}
     </>
+  );
+}
+
+// Decision-first summary: what happened, in one sentence plus a row of pills.
+function SummaryCard({ summary }: { summary: Summary }) {
+  return (
+    <section
+      aria-label="Summary"
+      className="flex flex-col gap-3 rounded-[14px] border border-border bg-card px-5 py-4"
+    >
+      <p className="text-[17px] leading-snug">
+        <span className="font-semibold">{summary.lead}</span>{" "}
+        <span className="text-muted-foreground">{summary.details.join(" ")}</span>
+      </p>
+      {(summary.verifiedCount > 0 || summary.blockedCount > 0 || summary.pending.length > 0) && (
+        <div className="flex flex-wrap gap-2">
+          {summary.verifiedCount > 0 && (
+            <Pill tone="green">{plural(summary.verifiedCount, "verified finding")}</Pill>
+          )}
+          {summary.blockedCount > 0 && <Pill tone="red">{`${summary.blockedCount} blocked`}</Pill>}
+          {summary.pending.length > 0 && (
+            <Pill tone="amber">{`${summary.pending.length} waiting on you`}</Pill>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// Shown only while at least one approval is still pending (not decided, not expired).
+function DecisionCard({ pending }: { pending: Approval[] }) {
+  return (
+    <section
+      aria-label="Needs your decision"
+      className="flex flex-col gap-2 rounded-[14px] border border-border bg-card px-5 py-4"
+    >
+      <div>
+        <Pill tone="amber">Needs your decision</Pill>
+      </div>
+      <ul className="flex flex-col">
+        {pending.map((approval) => (
+          <li
+            key={approval.id}
+            className="flex flex-wrap items-center justify-between gap-x-4 border-b border-border py-1 last:border-b-0"
+          >
+            <span className="font-mono text-[15px] break-all">{requestLine(approval.rawRequest)}</span>
+            <a
+              href={`#approval-${approval.id}`}
+              className="inline-flex min-h-11 items-center rounded-md px-1 text-[15px] font-medium text-link underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
+            >
+              Review request
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -256,7 +426,7 @@ function BlockedCard({ item }: { item: BlockedItem }) {
 function ApprovalCard({ approval, now }: { approval: Approval; now: number }) {
   const { rawRequest } = approval;
   return (
-    <Card className={`${CARD_CLASS} pb-0`}>
+    <Card id={`approval-${approval.id}`} className={`${CARD_CLASS} scroll-mt-6 pb-0`}>
       <CardContent className={`${CARD_SIDES} flex flex-col gap-4`}>
         {/* Raw facts first: copied by code from the tool call, not written by the model. */}
         <div className="flex flex-col gap-1.5">
@@ -289,11 +459,12 @@ function ApprovalCard({ approval, now }: { approval: Approval; now: number }) {
 }
 
 function ApprovalState({ approval, now }: { approval: Approval; now: number }) {
-  if (approval.status !== "pending") {
+  const state = approvalState(approval, now);
+  if (state === "approved" || state === "rejected") {
     return (
       <span className="flex items-center gap-2 text-[15px]">
-        <Pill tone={approval.status === "approved" ? "green" : "red"}>
-          {approval.status === "approved" ? "Approved" : "Rejected"}
+        <Pill tone={state === "approved" ? "green" : "red"}>
+          {state === "approved" ? "Approved" : "Rejected"}
         </Pill>
         {approval.decidedAt && (
           <span className="text-muted-foreground">{formatTime(approval.decidedAt)}</span>
@@ -302,7 +473,7 @@ function ApprovalState({ approval, now }: { approval: Approval; now: number }) {
     );
   }
 
-  if (isExpired(approval.createdAt, now)) {
+  if (state === "skipped") {
     return (
       <span className="flex flex-wrap items-center gap-2 text-[15px] text-muted-foreground">
         <Pill tone="amber">Skipped</Pill>

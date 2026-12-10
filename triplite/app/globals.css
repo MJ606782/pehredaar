@@ -171,6 +171,14 @@
   }
 }
 
+/* "Review request" links jump to an approval card; scroll smoothly unless
+   the user asked for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
 /* Respect the system "reduce motion" setting, including the shadcn button's
    press nudge. */
 @media (prefers-reduced-motion: reduce) {
