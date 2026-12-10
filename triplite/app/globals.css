@@ -8,11 +8,12 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  /* System fonts only: nothing is downloaded. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
+  /* Self-hosted by next/font in layout.tsx (downloaded at build time, served
+     from this app). Monospace stays on the system stack. */
+  --font-sans: var(--font-hanken), sans-serif;
+  --font-display: var(--font-bricolage), var(--font-hanken), sans-serif;
+  --font-heading: var(--font-display);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --font-heading: var(--font-sans);
   --color-link: var(--link);
   --color-pill-green: var(--pill-green);
   --color-pill-green-bg: var(--pill-green-bg);
@@ -61,30 +62,31 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* iOS system colours. Pill tints are solid colours (precomputed from the iOS
-   tint over the card colour) so the contrast check measures what renders. */
+/* TripLite palette. Pill tints are solid colours (precomputed over the card
+   colour) so the contrast check measures exactly what renders. */
 :root {
-  --background: #f2f2f7;
-  --foreground: #000000;
+  --background: #f6f7f9;
+  --foreground: #0d1b2a;
   --card: #ffffff;
-  --card-foreground: #000000;
+  --card-foreground: #0d1b2a;
   --popover: #ffffff;
-  --popover-foreground: #000000;
-  --primary: #0071ec;
+  --popover-foreground: #0d1b2a;
+  /* Brand teal: Approve fill and focus ring. */
+  --primary: #0b6e5f;
   --primary-foreground: #ffffff;
-  --secondary: #e5e5ea;
-  --secondary-foreground: #000000;
-  --muted: #f2f2f7;
-  --muted-foreground: rgba(60, 60, 67, 0.73);
-  --accent: #f2f2f7;
-  --accent-foreground: #000000;
-  /* #ff3b30 is only 3.55:1 as text on white, so it is used for fills only.
-     Red text uses --pill-red. */
-  --destructive: #ff3b30;
-  --border: rgba(60, 60, 67, 0.29);
-  --input: rgba(60, 60, 67, 0.29);
-  --ring: #0062ce;
-  --link: #0062ce;
+  /* Quiet neutral fill for Reject. */
+  --secondary: #e4e8ec;
+  --secondary-foreground: #0d1b2a;
+  /* Grey fill for code blocks and skeletons. */
+  --muted: #eef0f3;
+  --muted-foreground: #4a5663;
+  --accent: #eef0f3;
+  --accent-foreground: #0d1b2a;
+  --destructive: #c4271c;
+  --border: #d9dde3;
+  --input: #d9dde3;
+  --ring: #0b6e5f;
+  --link: #0b6e5f;
   --pill-green: #1a7f37;
   --pill-green-bg: #e3f7e8;
   --pill-amber: #9a5b00;
@@ -93,61 +95,62 @@
   --pill-red-bg: #ffe7e6;
   --pill-blue: #0062ce;
   --pill-blue-bg: #e6f2ff;
-  --pill-grey-bg: #efeff0;
-  --chart-1: #0071ec;
-  --chart-2: #34c759;
-  --chart-3: #ff9500;
-  --chart-4: #ff3b30;
-  --chart-5: #8e8e93;
-  --radius: 0.625rem;
+  --pill-grey-bg: #edeeef;
+  --chart-1: #0b6e5f;
+  --chart-2: #1a7f37;
+  --chart-3: #9a5b00;
+  --chart-4: #c4271c;
+  --chart-5: #4a5663;
+  --radius: 0.75rem;
   --sidebar: #ffffff;
-  --sidebar-foreground: #000000;
-  --sidebar-primary: #0071ec;
+  --sidebar-foreground: #0d1b2a;
+  --sidebar-primary: #0b6e5f;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f2f2f7;
-  --sidebar-accent-foreground: #000000;
-  --sidebar-border: rgba(60, 60, 67, 0.29);
-  --sidebar-ring: #0062ce;
+  --sidebar-accent: #eef0f3;
+  --sidebar-accent-foreground: #0d1b2a;
+  --sidebar-border: #d9dde3;
+  --sidebar-ring: #0b6e5f;
 }
 
+/* Dark mode follows the system setting; there is no toggle. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #000000;
-    --foreground: #ffffff;
-    --card: #1c1c1e;
-    --card-foreground: #ffffff;
-    --popover: #1c1c1e;
-    --popover-foreground: #ffffff;
-    --primary: #0974df;
+    --background: #0b1218;
+    --foreground: #eef2f5;
+    --card: #121c25;
+    --card-foreground: #eef2f5;
+    --popover: #121c25;
+    --popover-foreground: #eef2f5;
+    --primary: #0b6e5f;
     --primary-foreground: #ffffff;
-    --secondary: #3a3a3c;
-    --secondary-foreground: #ffffff;
-    --muted: #2c2c2e;
-    --muted-foreground: rgba(235, 235, 245, 0.6);
-    --accent: #2c2c2e;
-    --accent-foreground: #ffffff;
-    --destructive: #ff453a;
-    --border: rgba(84, 84, 88, 0.65);
-    --input: rgba(84, 84, 88, 0.65);
-    --ring: #3f9eff;
-    --link: #3f9eff;
+    --secondary: #24313d;
+    --secondary-foreground: #eef2f5;
+    --muted: #1b2732;
+    --muted-foreground: #9aa7b3;
+    --accent: #1b2732;
+    --accent-foreground: #eef2f5;
+    --destructive: #ff6961;
+    --border: #26323d;
+    --input: #26323d;
+    --ring: #5fd0bd;
+    --link: #5fd0bd;
     --pill-green: #30d158;
-    --pill-green-bg: #203d28;
+    --pill-green-bg: #173d2e;
     --pill-amber: #ffb340;
-    --pill-amber-bg: #45341a;
+    --pill-amber-bg: #3d3420;
     --pill-red: #ff6961;
-    --pill-red-bg: #452323;
+    --pill-red-bg: #3d2329;
     --pill-blue: #3f9eff;
-    --pill-blue-bg: #192f46;
-    --pill-grey-bg: #323236;
-    --sidebar: #1c1c1e;
-    --sidebar-foreground: #ffffff;
-    --sidebar-primary: #0974df;
+    --pill-blue-bg: #112f4c;
+    --pill-grey-bg: #28323c;
+    --sidebar: #121c25;
+    --sidebar-foreground: #eef2f5;
+    --sidebar-primary: #0b6e5f;
     --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: #2c2c2e;
-    --sidebar-accent-foreground: #ffffff;
-    --sidebar-border: rgba(84, 84, 88, 0.65);
-    --sidebar-ring: #3f9eff;
+    --sidebar-accent: #1b2732;
+    --sidebar-accent-foreground: #eef2f5;
+    --sidebar-border: #26323d;
+    --sidebar-ring: #5fd0bd;
   }
 }
 
