@@ -47,8 +47,11 @@ const SEVERITY_TONE: Record<Severity, PillTone> = {
   Low: "grey",
 };
 
-// Shared look for cards: white, 14px radius, 1px hairline, no shadow.
-const CARD_CLASS = "rounded-[14px] border border-border shadow-none ring-0 py-4 text-[15px]";
+// Shared look for cards: white, 12px radius, 1px hairline, no shadow.
+const CARD_CLASS = "rounded-[12px] border border-border shadow-none ring-0 py-4 text-[15px]";
+
+// Display type: Bricolage Grotesque with slightly tight tracking.
+const DISPLAY = "font-display tracking-[-0.02em]";
 const CARD_SIDES = "px-5";
 
 // Both approval buttons: at least 44px tall, visible keyboard focus ring.
@@ -192,8 +195,8 @@ function requestLine(request: Approval["rawRequest"]): string {
 
 export default function ReportPage({ params }: PageProps<"/report/[runId]">) {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-7 px-5 py-10 sm:px-6">
-      <h1 className="text-[34px] leading-tight font-bold tracking-tight">
+    <main className="mx-auto flex w-full max-w-3xl flex-col gap-9 px-5 py-12 sm:px-6">
+      <h1 className={`${DISPLAY} text-[34px] leading-[1.05] font-bold sm:text-[40px]`}>
         Pehredaar security report
       </h1>
       <Suspense fallback={<p className="text-muted-foreground">Loading report…</p>}>
@@ -214,15 +217,18 @@ async function Report({ params }: { params: Promise<{ runId: string }> }) {
 
   return (
     <>
-      <SummaryCard summary={summary} />
+      <SummaryStatement summary={summary} />
       {summary.pending.length > 0 && <DecisionCard pending={summary.pending} />}
 
-      <section className="flex flex-col gap-3 rounded-[14px] border border-border bg-card px-5 py-4">
-        <div className="flex flex-wrap items-center gap-3">
+      <section
+        aria-label="Run details"
+        className="flex flex-col rounded-[12px] border border-border bg-card px-5 pt-4 pb-1.5"
+      >
+        <div className="flex flex-wrap items-center gap-3 border-b border-border pb-3">
           <Pill tone={STATUS_TONE[run.status]}>{statusLabel(run.status)}</Pill>
           <span className="font-mono text-[15px]">{run.id}</span>
         </div>
-        <dl className="flex flex-col gap-1.5 text-[15px]">
+        <dl className="flex flex-col text-[15px]">
           {run.target !== "" && <Field label="Target" value={run.target} mono />}
           {run.stepsUsed !== null && <Field label="Steps used" value={String(run.stepsUsed)} />}
           {run.startedAt && <Field label="Started" value={formatTime(run.startedAt)} />}
@@ -243,9 +249,13 @@ async function Report({ params }: { params: Promise<{ runId: string }> }) {
         {report.blocked.length === 0 && (
           <p className="text-muted-foreground">Nothing was blocked.</p>
         )}
-        {report.blocked.map((item, index) => (
-          <BlockedCard key={index} item={item} />
-        ))}
+        {report.blocked.length > 0 && (
+          <ul className="flex flex-col rounded-[12px] border border-border bg-card px-5">
+            {report.blocked.map((item, index) => (
+              <BlockedRow key={index} item={item} />
+            ))}
+          </ul>
+        )}
       </Section>
 
       <Section title={`Approvals (${report.approvals.length})`}>
@@ -259,7 +269,7 @@ async function Report({ params }: { params: Promise<{ runId: string }> }) {
 
       {report.tickets.length > 0 && (
         <Section title={`Tickets (${report.tickets.length})`}>
-          <ul className="flex flex-col overflow-hidden rounded-[14px] border border-border bg-card">
+          <ul className="flex flex-col overflow-hidden rounded-[12px] border border-border bg-card">
             {report.tickets.map((ticket) => (
               <TicketRow key={ticket.id} ticket={ticket} />
             ))}
@@ -270,15 +280,12 @@ async function Report({ params }: { params: Promise<{ runId: string }> }) {
   );
 }
 
-// Decision-first summary: what happened, in one sentence plus a row of pills.
-function SummaryCard({ summary }: { summary: Summary }) {
+// Decision-first summary: a lead statement (no box) plus a row of pills.
+function SummaryStatement({ summary }: { summary: Summary }) {
   return (
-    <section
-      aria-label="Summary"
-      className="flex flex-col gap-3 rounded-[14px] border border-border bg-card px-5 py-4"
-    >
-      <p className="text-[17px] leading-snug">
-        <span className="font-semibold">{summary.lead}</span>{" "}
+    <section aria-label="Summary" className="-mt-3 flex flex-col gap-4">
+      <p className={`${DISPLAY} max-w-[60ch] text-[22px] leading-snug font-medium`}>
+        <span>{summary.lead}</span>{" "}
         <span className="text-muted-foreground">{summary.details.join(" ")}</span>
       </p>
       {(summary.verifiedCount > 0 || summary.blockedCount > 0 || summary.pending.length > 0) && (
@@ -301,7 +308,7 @@ function DecisionCard({ pending }: { pending: Approval[] }) {
   return (
     <section
       aria-label="Needs your decision"
-      className="flex flex-col gap-2 rounded-[14px] border border-border bg-card px-5 py-4"
+      className="flex flex-col gap-2 rounded-[12px] border border-border bg-card px-5 py-4"
     >
       <div>
         <Pill tone="amber">Needs your decision</Pill>
@@ -328,9 +335,8 @@ function DecisionCard({ pending }: { pending: Approval[] }) {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="flex flex-col gap-2">
-      {/* Quiet group header, like an iOS grouped list. */}
-      <h2 className="px-4 text-[13px] font-normal text-muted-foreground">{title}</h2>
+    <section className="flex flex-col gap-3">
+      <h2 className="text-[15px] font-semibold">{title}</h2>
       {children}
     </section>
   );
@@ -338,8 +344,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Field({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="grid gap-0.5 sm:grid-cols-[9rem_1fr] sm:gap-3">
-      <dt className="text-[13px] leading-6 text-muted-foreground">{label}</dt>
+    // One row per field, separated by hairlines.
+    <div className="grid gap-0.5 border-b border-border py-2.5 last:border-b-0 sm:grid-cols-[9rem_1fr] sm:gap-4">
+      <dt className="text-[15px] text-muted-foreground">{label}</dt>
       <dd className={mono ? "font-mono break-all" : undefined}>{value}</dd>
     </div>
   );
@@ -368,7 +375,7 @@ function FindingCard({ finding }: { finding: Finding }) {
   return (
     <Card className={CARD_CLASS}>
       <CardHeader className={`${CARD_SIDES} gap-1.5`}>
-        <CardTitle className="flex flex-wrap items-center gap-2 text-[17px] font-semibold">
+        <CardTitle className={`${DISPLAY} flex flex-wrap items-center gap-2 text-[20px] leading-snug font-semibold`}>
           {finding.title}
           <Pill tone={SEVERITY_TONE[finding.severity]}>{finding.severity}</Pill>
           {finding.verified ? (
@@ -382,7 +389,7 @@ function FindingCard({ finding }: { finding: Finding }) {
         </span>
       </CardHeader>
       <CardContent className={CARD_SIDES}>
-        <dl className="flex flex-col gap-2">
+        <dl className="flex flex-col border-t border-border">
           <Field label="Proof" value={evidence.summary} />
           {evidence.account !== "" && <Field label="Account" value={evidence.account} />}
           {evidence.ids.length > 0 && <Field label="IDs" value={evidence.ids.join(", ")} mono />}
@@ -402,24 +409,23 @@ function FindingCard({ finding }: { finding: Finding }) {
   );
 }
 
-function BlockedCard({ item }: { item: BlockedItem }) {
+// One blocked request: a row inside the shared Blocked card.
+function BlockedRow({ item }: { item: BlockedItem }) {
   return (
-    <Card className={CARD_CLASS}>
-      <CardContent className={`${CARD_SIDES} flex flex-col gap-3`}>
+    <li className="flex flex-col gap-3 border-b border-border py-4 last:border-b-0">
         <div className="flex flex-wrap items-center gap-2">
-          <Pill tone="red">BLOCKED</Pill>
+          <Pill tone="red">Blocked</Pill>
           {item.timestamp && (
             <span className="text-[13px] text-muted-foreground">{formatTime(item.timestamp)}</span>
           )}
         </div>
         <CodeBlock>{`${item.method} ${item.url}`}</CodeBlock>
-        <dl className="flex flex-col gap-2">
+        <dl className="flex flex-col">
           <Field label="Reason" value={item.reason} />
           <Field label="Source" value={item.source} />
           {item.step !== null && <Field label="Step" value={String(item.step)} />}
         </dl>
-      </CardContent>
-    </Card>
+    </li>
   );
 }
 
@@ -430,15 +436,13 @@ function ApprovalCard({ approval, now }: { approval: Approval; now: number }) {
       <CardContent className={`${CARD_SIDES} flex flex-col gap-4`}>
         {/* Raw facts first: copied by code from the tool call, not written by the model. */}
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium text-muted-foreground uppercase">
-            Raw request
-          </span>
+          <span className="text-[15px] font-semibold">Raw request</span>
           <p className="rounded-[10px] bg-muted px-3 py-2.5 font-mono text-[15px] font-semibold break-all">
             {`${rawRequest.method} ${rawRequest.url}`}
           </p>
           {rawRequest.body !== "" && <CodeBlock>{rawRequest.body}</CodeBlock>}
         </div>
-        <dl className="flex flex-col gap-1.5">
+        <dl className="flex flex-col">
           <Field label="Triggered by" value={describeTrigger(approval.triggeredBy)} />
           {approval.tool !== "" && <Field label="Tool" value={approval.tool} mono />}
         </dl>
