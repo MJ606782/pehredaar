@@ -90,3 +90,9 @@ class SupabaseStore:
                 {"id": t.id, "run_id": report.run_id, **t.model_dump()}
                 for t in report.tickets
             ]).execute()
+
+        if report.blocked:
+            self._client.table("blocked").insert([
+                {"run_id": report.run_id, **b.model_dump()}
+                for b in report.blocked
+            ]).execute()
