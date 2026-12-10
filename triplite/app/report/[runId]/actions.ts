@@ -7,23 +7,29 @@ import { revalidatePath } from "next/cache";
 import { supabase } from "@/lib/supabase";
 import { APPROVAL_TIMEOUT_MS } from "@/lib/report-data";
 
+function nonEmptyString(value: FormDataEntryValue | null): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
 export async function decideApproval(formData: FormData): Promise<void> {
-  const approvalId = formData.get("approval_id");
+  const runId = nonEmptyString(formData.get("run_id"));
+  const approvalId = nonEmptyString(formData.get("approval_id"));
   const decisionInput = formData.get("decision");
-  if (typeof approvalId !== "string" || approvalId === "") return;
   const decision =
     decisionInput === "approved" || decisionInput === "rejected" ? decisionInput : null;
-  if (!decision) return;
+  if (!runId || !approvalId || !decision) return;
 
   const cutoff = new Date(Date.now() - APPROVAL_TIMEOUT_MS).toISOString();
 
-  // Only a still-pending, not-yet-expired approval can change. A second click,
-  // or a click after 15 minutes, matches no row and does nothing.
+  // Only a still-pending, not-yet-expired approval of this run can change.
+  // A second click, a click after 15 minutes, or a wrong run id matches no row
+  // and does nothing.
   const { data, error } = await supabase
     .from("approvals")
-    .update({ decision, decided_at: new Date().toISOString() })
+    .update({ status: decision, decided_at: new Date().toISOString() })
+    .eq("run_id", runId)
     .eq("id", approvalId)
-    .eq("decision", "pending")
+    .eq("status", "pending")
     .gte("created_at", cutoff)
     .select("run_id");
   if (error) throw new Error(`approval update failed: ${error.message}`);
