@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { ThemeToggle } from "@/components/theme-toggle";
 import {
   getReport,
   isExpired,
@@ -196,9 +197,13 @@ function requestLine(request: Approval["rawRequest"]): string {
 export default function ReportPage({ params }: PageProps<"/report/[runId]">) {
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-9 px-5 py-12 sm:px-6">
-      <h1 className={`${DISPLAY} text-[34px] leading-[1.05] font-bold sm:text-[40px]`}>
-        Pehredaar security report
-      </h1>
+      {/* Title and theme button share a row; they stack on narrow screens. */}
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className={`${DISPLAY} text-[34px] leading-[1.05] font-bold sm:text-[40px]`}>
+          Pehredaar security report
+        </h1>
+        <ThemeToggle />
+      </div>
       <Suspense fallback={<p className="text-muted-foreground">Loading report…</p>}>
         <Report params={params} />
       </Suspense>
