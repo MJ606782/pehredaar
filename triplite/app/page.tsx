@@ -4,6 +4,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 type Hotel = {
   id: number | string;
@@ -42,12 +43,15 @@ export default function Home() {
       <header className="border-b border-border">
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-5 py-2 sm:px-6">
           <span className="font-display text-[22px] font-bold tracking-[-0.02em]">TripLite</span>
-          <Link
-            href="/report/run_001"
-            className="inline-flex min-h-11 items-center rounded-md px-1 text-[15px] font-medium text-link underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
-          >
-            Security report
-          </Link>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <Link
+              href="/report/run_001"
+              className="inline-flex min-h-11 items-center rounded-md px-1 text-[15px] font-medium text-link underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+            >
+              Security report
+            </Link>
+          </div>
         </div>
       </header>
 

@@ -2,8 +2,20 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-/* Dark mode follows the system setting; there is no toggle. */
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Dark mode: on when <html data-theme="dark"> (set by the theme button), or
+   when the system is dark and no data-theme override is set. This one variant
+   drives the colour tokens below, the shadcn dark: classes, the pills and the
+   teal stub. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}
 
 @theme inline {
   --color-background: var(--background);
@@ -112,9 +124,12 @@
   --sidebar-ring: #0b6e5f;
 }
 
-/* Dark mode follows the system setting; there is no toggle. */
-@media (prefers-color-scheme: dark) {
-  :root {
+/* Dark values are written once; @variant dark expands them into both cases
+   (forced dark, and system dark without a light override). */
+:root {
+  color-scheme: light;
+  @variant dark {
+    color-scheme: dark;
     --background: #0b1218;
     --foreground: #eef2f5;
     --card: #121c25;
@@ -160,7 +175,6 @@
   }
   html {
     @apply font-sans;
-    color-scheme: light dark;
   }
   body {
     @apply bg-background text-foreground;
