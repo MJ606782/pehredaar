@@ -11,7 +11,12 @@ class SupabaseStore:
 
     def __init__(self) -> None:
         self._client: Optional[Client] = None
-        if settings.SUPABASE_URL and settings.SUPABASE_SERVICE_KEY:
+        if (
+            settings.SUPABASE_URL
+            and settings.SUPABASE_SERVICE_KEY
+            and "your-project.supabase.co" not in settings.SUPABASE_URL
+            and "your-supabase-" not in settings.SUPABASE_SERVICE_KEY
+        ):
             self._client = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_KEY)
         # In-memory fallback so A3 works locally even before C6 Supabase tables are live
         self._local_runs: dict[str, RunReport] = {}
