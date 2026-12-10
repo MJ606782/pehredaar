@@ -1,4 +1,4 @@
-// Pehredaar report page: run status, top finding, blocked requests and approvals.
+// Pehredaar report page: run status, findings, blocked requests, approvals and tickets.
 // All database text is rendered as plain JSX text, never as HTML, because
 // blocked requests and agent text can contain attacker-written content.
 // The data is read at request time inside <Suspense> (Cache Components).
@@ -10,20 +10,22 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import {
   getReport,
   isExpired,
-  pickTopFinding,
   type Approval,
   type BlockedItem,
   type Finding,
   type RunStatus,
   type Severity,
+  type Ticket,
+  type TriggeredBy,
 } from "@/lib/report-data";
 import { decideApproval } from "./actions";
 
 type BadgeVariant = "default" | "secondary" | "destructive" | "outline";
 
 const STATUS_VARIANT: Record<RunStatus, BadgeVariant> = {
-  done: "default",
+  completed: "default",
   running: "secondary",
+  awaiting_approval: "outline",
   failed: "destructive",
   stopped: "outline",
 };
@@ -46,6 +48,20 @@ function formatTime(iso: string): string {
   return Number.isNaN(date.getTime()) ? iso : `${timeFormat.format(date)} IST`;
 }
 
+// "awaiting_approval" -> "awaiting approval"
+function statusLabel(status: RunStatus): string {
+  return status.replaceAll("_", " ");
+}
+
+// "step 3, source hotel 9 description" (either part may be missing)
+function describeTrigger(triggeredBy: TriggeredBy): string {
+  const parts = [
+    triggeredBy.step !== null ? `step ${triggeredBy.step}` : "",
+    triggeredBy.source !== "" ? `source ${triggeredBy.source}` : "",
+  ].filter((part) => part !== "");
+  return parts.length > 0 ? parts.join(", ") : "unknown";
+}
+
 export default function ReportPage({ params }: PageProps<"/report/[runId]">) {
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-8 p-6">
@@ -63,34 +79,30 @@ async function Report({ params }: { params: Promise<{ runId: string }> }) {
   if (!report) notFound();
 
   const now = report.fetchedAt;
-  const topFinding = pickTopFinding(report.findings);
+  const { run } = report;
 
   return (
     <>
-      <section className="flex flex-wrap items-center gap-3">
-        <Badge variant={STATUS_VARIANT[report.run.status]}>{report.run.status}</Badge>
-        <span className="font-mono text-sm">{report.run.id}</span>
-        {report.run.startedAt && (
-          <span className="text-sm text-muted-foreground">
-            started {formatTime(report.run.startedAt)}
-          </span>
-        )}
+      <section className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge variant={STATUS_VARIANT[run.status]}>{statusLabel(run.status)}</Badge>
+          <span className="font-mono text-sm">{run.id}</span>
+        </div>
+        <dl className="flex flex-col gap-1 text-sm">
+          {run.target !== "" && <Field label="Target" value={run.target} mono />}
+          {run.stepsUsed !== null && <Field label="Steps used" value={String(run.stepsUsed)} />}
+          {run.startedAt && <Field label="Started" value={formatTime(run.startedAt)} />}
+          {run.finishedAt && <Field label="Finished" value={formatTime(run.finishedAt)} />}
+        </dl>
       </section>
 
-      <Section title="Top finding">
-        {topFinding ? (
-          <>
-            <FindingCard finding={topFinding} />
-            {report.findings.length > 1 && (
-              <p className="text-sm text-muted-foreground">
-                +{report.findings.length - 1} more finding
-                {report.findings.length > 2 ? "s" : ""}
-              </p>
-            )}
-          </>
-        ) : (
+      <Section title={`Findings (${report.findings.length})`}>
+        {report.findings.length === 0 && (
           <p className="text-muted-foreground">No findings yet.</p>
         )}
+        {report.findings.map((finding) => (
+          <FindingCard key={finding.id} finding={finding} />
+        ))}
       </Section>
 
       <Section title={`Blocked (${report.blocked.length})`}>
@@ -102,7 +114,7 @@ async function Report({ params }: { params: Promise<{ runId: string }> }) {
         ))}
       </Section>
 
-      <Section title={`Awaiting approval (${report.approvals.length})`}>
+      <Section title={`Approvals (${report.approvals.length})`}>
         {report.approvals.length === 0 && (
           <p className="text-muted-foreground">No approvals requested.</p>
         )}
@@ -110,6 +122,16 @@ async function Report({ params }: { params: Promise<{ runId: string }> }) {
           <ApprovalCard key={approval.id} approval={approval} now={now} />
         ))}
       </Section>
+
+      {report.tickets.length > 0 && (
+        <Section title={`Tickets (${report.tickets.length})`}>
+          <ul className="flex flex-col gap-2">
+            {report.tickets.map((ticket) => (
+              <TicketRow key={ticket.id} ticket={ticket} />
+            ))}
+          </ul>
+        </Section>
+      )}
     </>
   );
 }
@@ -123,11 +145,11 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Field({ label, value }: { label: string; value: string }) {
+function Field({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="grid gap-0.5 sm:grid-cols-[8rem_1fr] sm:gap-3">
+    <div className="grid gap-0.5 sm:grid-cols-[9rem_1fr] sm:gap-3">
       <dt className="font-medium text-muted-foreground">{label}</dt>
-      <dd>{value}</dd>
+      <dd className={mono ? "font-mono break-all" : undefined}>{value}</dd>
     </div>
   );
 }
@@ -141,6 +163,7 @@ function CodeBlock({ children }: { children: string }) {
 }
 
 function FindingCard({ finding }: { finding: Finding }) {
+  const { evidence } = finding;
   return (
     <Card>
       <CardHeader>
@@ -153,14 +176,25 @@ function FindingCard({ finding }: { finding: Finding }) {
             <Badge variant="outline">Not verified</Badge>
           )}
         </CardTitle>
-        <span className="font-mono text-xs text-muted-foreground">{finding.route}</span>
+        <span className="font-mono text-xs text-muted-foreground">
+          {[finding.method, finding.route].filter((part) => part !== "").join(" ")}
+        </span>
       </CardHeader>
       <CardContent>
         <dl className="flex flex-col gap-2">
-          <Field label="Proof" value={finding.proof} />
-          <Field label="Impact" value={finding.impact} />
-          <Field label="Owner team" value={finding.ownerTeam} />
-          <Field label="Fix" value={finding.fix} />
+          <Field label="Proof" value={evidence.summary} />
+          {evidence.account !== "" && <Field label="Account" value={evidence.account} />}
+          {evidence.ids.length > 0 && <Field label="IDs" value={evidence.ids.join(", ")} mono />}
+          {evidence.status !== null && (
+            <Field label="Response status" value={String(evidence.status)} />
+          )}
+          {finding.skillUsed !== "" && <Field label="Skill used" value={finding.skillUsed} />}
+          {finding.verificationMethod !== "" && (
+            <Field label="Verified by" value={finding.verificationMethod} />
+          )}
+          {finding.impact !== null && <Field label="Impact" value={finding.impact} />}
+          {finding.ownerTeam !== null && <Field label="Owner team" value={finding.ownerTeam} />}
+          {finding.fix !== null && <Field label="Fix" value={finding.fix} />}
         </dl>
       </CardContent>
     </Card>
@@ -171,11 +205,17 @@ function BlockedCard({ item }: { item: BlockedItem }) {
   return (
     <Card size="sm" className="ring-destructive/30">
       <CardContent className="flex flex-col gap-2">
-        <Badge variant="destructive">BLOCKED</Badge>
-        <CodeBlock>{item.request}</CodeBlock>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="destructive">BLOCKED</Badge>
+          {item.timestamp && (
+            <span className="text-xs text-muted-foreground">{formatTime(item.timestamp)}</span>
+          )}
+        </div>
+        <CodeBlock>{`${item.method} ${item.url}`}</CodeBlock>
         <dl className="flex flex-col gap-2">
           <Field label="Reason" value={item.reason} />
           <Field label="Source" value={item.source} />
+          {item.step !== null && <Field label="Step" value={String(item.step)} />}
         </dl>
       </CardContent>
     </Card>
@@ -183,16 +223,21 @@ function BlockedCard({ item }: { item: BlockedItem }) {
 }
 
 function ApprovalCard({ approval, now }: { approval: Approval; now: number }) {
+  const { rawRequest } = approval;
   return (
     <Card>
       <CardContent className="flex flex-col gap-3">
         {/* Raw facts first: copied by code from the tool call, not written by the model. */}
         <div className="flex flex-col gap-1">
           <span className="text-xs font-medium text-muted-foreground uppercase">Raw request</span>
-          <CodeBlock>{approval.rawRequest}</CodeBlock>
+          <p className="font-mono text-sm font-semibold break-all">
+            {`${rawRequest.method} ${rawRequest.url}`}
+          </p>
+          {rawRequest.body !== "" && <CodeBlock>{rawRequest.body}</CodeBlock>}
         </div>
-        <dl>
-          <Field label="Triggered by" value={approval.triggeredBy} />
+        <dl className="flex flex-col gap-1 text-sm">
+          <Field label="Triggered by" value={describeTrigger(approval.triggeredBy)} />
+          {approval.tool !== "" && <Field label="Tool" value={approval.tool} mono />}
         </dl>
 
         {/* The model's text, kept separate and clearly labelled. */}
@@ -211,11 +256,11 @@ function ApprovalCard({ approval, now }: { approval: Approval; now: number }) {
 }
 
 function ApprovalState({ approval, now }: { approval: Approval; now: number }) {
-  if (approval.decision !== "pending") {
+  if (approval.status !== "pending") {
     return (
       <span className="flex items-center gap-2 text-sm">
-        <Badge variant={approval.decision === "approved" ? "default" : "destructive"}>
-          {approval.decision === "approved" ? "Approved" : "Rejected"}
+        <Badge variant={approval.status === "approved" ? "default" : "destructive"}>
+          {approval.status === "approved" ? "Approved" : "Rejected"}
         </Badge>
         {approval.decidedAt && (
           <span className="text-muted-foreground">{formatTime(approval.decidedAt)}</span>
@@ -232,6 +277,7 @@ function ApprovalState({ approval, now }: { approval: Approval; now: number }) {
 
   return (
     <form action={decideApproval} className="flex gap-2">
+      <input type="hidden" name="run_id" value={approval.runId} />
       <input type="hidden" name="approval_id" value={approval.id} />
       <Button type="submit" name="decision" value="approved">
         Approve
@@ -240,5 +286,20 @@ function ApprovalState({ approval, now }: { approval: Approval; now: number }) {
         Reject
       </Button>
     </form>
+  );
+}
+
+function TicketRow({ ticket }: { ticket: Ticket }) {
+  return (
+    <li className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
+      <span className="font-medium">{ticket.title}</span>
+      {ticket.severity && (
+        <Badge variant={SEVERITY_VARIANT[ticket.severity]}>{ticket.severity}</Badge>
+      )}
+      {ticket.status !== "" && <Badge variant="outline">{ticket.status}</Badge>}
+      {ticket.findingId && (
+        <span className="font-mono text-xs text-muted-foreground">finding #{ticket.findingId}</span>
+      )}
+    </li>
   );
 }
