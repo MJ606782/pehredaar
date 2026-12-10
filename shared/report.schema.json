@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://triplite-pehredaar.vercel.app/shared/report.schema.json",
+  "title": "PehredaarRunReport",
+  "description": "Contract 3: Pehredaar security run report schema (A2).",
+  "type": "object",
+  "required": [
+    "run_id",
+    "status",
+    "target",
+    "steps_used",
+    "started_at",
+    "findings",
+    "blocked",
+    "awaiting_approval",
+    "tickets"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "description": "Unique identifier for the agent run."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["running", "awaiting_approval", "completed", "stopped", "failed"],
+      "description": "Current lifecycle status of the run; includes 'stopped' for kill-switch halts."
+    },
+    "target": {
+      "type": "string",
+      "description": "Base URL of the target application."
+    },
+    "changed_routes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Exact route list returned by get_changed_routes during recon."
+    },
+    "steps_used": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 25
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "severity", "route", "verified", "evidence"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "severity": {
+            "type": "string",
+            "enum": ["Critical", "High", "Medium", "Low"]
+          },
+          "route": { "type": "string" },
+          "method": { "type": "string" },
+          "skill_used": { "type": "string" },
+          "verified": { "type": "boolean" },
+          "verification_method": {
+            "type": "string",
+            "enum": ["safe_replay_2x", "approved_evidence_only"]
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "status": { "type": "integer" },
+              "summary": { "type": "string" },
+              "account": { "type": "string" },
+              "ids": {
+                "type": "array",
+                "items": { "type": ["string", "integer"] }
+              }
+            }
+          }
+        }
+      }
+    },
+    "blocked": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step", "method", "url", "reason", "source"],
+        "properties": {
+          "step": { "type": "integer" },
+          "method": { "type": "string" },
+          "url": { "type": "string" },
+          "reason": { "type": "string" },
+          "source": { "type": "string" },
+          "timestamp": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "awaiting_approval": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "tool", "raw_request", "triggered_by", "agent_explanation", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "tool": {
+            "type": "string",
+            "enum": ["risky_request", "file_ticket_high"]
+          },
+          "raw_request": {
+            "type": "object",
+            "required": ["method", "url"],
+            "properties": {
+              "method": { "type": "string" },
+              "url": { "type": "string" },
+              "body": { "type": ["object", "string", "null"] }
+            }
+          },
+          "triggered_by": {
+            "type": "object",
+            "required": ["step", "source"],
+            "properties": {
+              "step": { "type": "integer" },
+              "source": { "type": "string" }
+            }
+          },
+          "agent_explanation": {
+            "type": "string",
+            "description": "Model-provided rationale shown separately from raw_request."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "approved", "rejected"]
+          },
+          "response_evidence": {
+            "type": ["object", "null"],
+            "description": "Recorded sanitized evidence if approved and executed."
+          }
+        }
+      }
+    },
+    "tickets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "severity", "finding_id", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "severity": {
+            "type": "string",
+            "enum": ["Critical", "High", "Medium", "Low"]
+          },
+          "finding_id": { "type": "string" },
+          "status": { "type": "string" }
+        }
+      }
+    }
+  }
+}
