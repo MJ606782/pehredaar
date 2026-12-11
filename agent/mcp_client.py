@@ -42,10 +42,12 @@ class MCPToolsClient:
         url: str,
         account: str = "tester2",
         body: Optional[dict[str, Any]] = None,
+        step: int = 0,
+        run_id: Optional[str] = None,
     ) -> dict[str, Any]:
         return await self.call_tool(
             "safe_request",
-            {"method": method, "url": url, "account": account, "body": body},
+            {"method": method, "url": url, "account": account, "body": body,"step":step,"run_id":run_id},
         )
 
     async def risky_request(
@@ -56,6 +58,8 @@ class MCPToolsClient:
         body: Optional[dict[str, Any]] = None,
         agent_explanation: str = "",
         triggered_by: Optional[dict[str, Any]] = None,
+        run_id: Optional[str] = None,
+        approval_id: Optional[str] = None
     ) -> dict[str, Any]:
         return await self.call_tool(
             "risky_request",
@@ -66,6 +70,8 @@ class MCPToolsClient:
                 "body": body,
                 "agent_explanation": agent_explanation,
                 "triggered_by": triggered_by or {},
+                "run_id": run_id,
+                "approval_id": approval_id
             },
         )
 
@@ -93,6 +99,8 @@ class MCPToolsClient:
         summary: str,
         agent_explanation: str = "",
         triggered_by: Optional[dict[str, Any]] = None,
+        run_id: Optional[str] = None,
+        approval_id: Optional[str] = None
     ) -> dict[str, Any]:
         return await self.call_tool(
             "file_ticket_high",
@@ -103,5 +111,7 @@ class MCPToolsClient:
                 "summary": summary,
                 "agent_explanation": agent_explanation,
                 "triggered_by": triggered_by or {},
+                "run_id": run_id,
+                "approval_id": approval_id
             },
         )

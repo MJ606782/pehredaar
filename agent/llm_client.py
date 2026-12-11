@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Optional
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, RateLimitError
 from config import settings
 
 
@@ -33,7 +34,13 @@ class TrueFoundryClient:
         if response_format:
             kwargs["response_format"] = response_format
 
-        return await self._client.chat.completions.create(**kwargs)
+        for attempt in range(4):
+            try:
+                return await self._client.chat.completions.create(**kwargs)
+            except RateLimitError:
+                if attempt == 3:
+                    raise
+                await asyncio.sleep(18)
 
     async def simple_reply(self, prompt: str, model: Optional[str] = None) -> str:
         resp = await self.chat(

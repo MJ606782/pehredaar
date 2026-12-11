@@ -79,11 +79,7 @@ class SupabaseStore:
                 for f in report.findings
             ]).execute()
 
-        if report.awaiting_approval:
-            self._client.table("approvals").upsert([
-                {"id": a.id, "run_id": report.run_id, **a.model_dump()}
-                for a in report.awaiting_approval
-            ]).execute()
+        
 
         if report.tickets:
             self._client.table("tickets").upsert([
@@ -96,3 +92,17 @@ class SupabaseStore:
                 {"run_id": report.run_id, **b.model_dump()}
                 for b in report.blocked
             ]).execute()
+
+
+    def get_approval_row(self, run_id: str, approval_id: str) -> Optional[dict]:
+        if not self._client:
+            return None
+        res = (
+            self._client.table("approvals")
+            .select("status, created_at")
+            .eq("run_id", run_id)
+            .eq("id", approval_id)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
