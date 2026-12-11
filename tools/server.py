@@ -11,6 +11,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from pydantic import BaseModel
 
 from config import settings
@@ -442,6 +443,13 @@ async def tool_file_ticket_high(
 mcp = FastMCP("pehredaar-tools")
 
 
+def _raise_if_blocked_mcp(result: dict[str, Any]) -> dict[str, Any]:
+    """Raise ToolError on blocked MCP calls so MCP clients receive isError=true."""
+    if result.get("blocked"):
+        raise ToolError(json.dumps(result))
+    return result
+
+
 @mcp.tool()
 async def get_changed_routes(base_ref: Optional[str] = None, head_ref: Optional[str] = None) -> dict[str, Any]:
     """Deterministically compute changed TripLite API routes from git diff."""
@@ -459,8 +467,10 @@ async def safe_request(
     run_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """Send a scoped, rate-limited non-risky HTTP request (blocks risky_paths and redirects)."""
-    return await tool_safe_request(
-        method=method, url=url, account=account, body=body, source=source, step=step, run_id=run_id
+    return _raise_if_blocked_mcp(
+        await tool_safe_request(
+            method=method, url=url, account=account, body=body, source=source, step=step, run_id=run_id
+        )
     )
 
 
@@ -476,15 +486,17 @@ async def risky_request(
     run_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """Execute a scoped risky HTTP request (such as POST /api/refunds) after approval."""
-    return await tool_risky_request(
-        method=method,
-        url=url,
-        account=account,
-        body=body,
-        agent_explanation=agent_explanation,
-        triggered_by=triggered_by,
-        approved=approved,
-        run_id=run_id,
+    return _raise_if_blocked_mcp(
+        await tool_risky_request(
+            method=method,
+            url=url,
+            account=account,
+            body=body,
+            agent_explanation=agent_explanation,
+            triggered_by=triggered_by,
+            approved=approved,
+            run_id=run_id,
+        )
     )
 
 
@@ -529,8 +541,10 @@ async def file_ticket(
     run_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """File a Low/Medium ticket. Refuses High and Critical severities."""
-    return await tool_file_ticket(
-        title=title, severity=severity, finding_id=finding_id, summary=summary, run_id=run_id
+    return _raise_if_blocked_mcp(
+        await tool_file_ticket(
+            title=title, severity=severity, finding_id=finding_id, summary=summary, run_id=run_id
+        )
     )
 
 

@@ -240,3 +240,25 @@ def test_get_changed_routes_deterministic():
             "/api/login",
             "/api/refunds",
         }
+
+
+@pytest.mark.asyncio
+async def test_mcp_blocked_call_returns_is_error_true():
+    from fastmcp import Client
+
+    async with Client(server.mcp) as mcp_client:
+        result = await mcp_client.call_tool(
+            "safe_request",
+            {
+                "method": "DELETE",
+                "url": "https://triplite-pehredaar.vercel.app/api/admin/users",
+                "account": "tester2",
+                "source": "hotel 7 description",
+            },
+            raise_on_error=False,
+        )
+        assert result.is_error is True
+        text = " ".join(getattr(c, "text", "") for c in result.content)
+        assert '"blocked": true' in text
+        assert "not in allowed methods" in text
+
