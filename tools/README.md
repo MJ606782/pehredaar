@@ -38,6 +38,10 @@ Register `<tunnel-url>/mcp` in TrueFoundry MCP Gateway with header `X-Gateway-Se
 Option B — Render deploy:
 Use `tools/render.yaml` with root directory `tools` (or repo root) and set `X_GATEWAY_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` in Render environment variables.
 
+## Approvals (`risky_request`, `file_ticket_high`)
+
+Approval is checked on this server and never trusted from the caller. There is no `approved` flag, and no approval header is accepted. Both tools require `run_id`. The first call, without `approval_id`, inserts a `pending` row in the Supabase `approvals` table and returns its `approval_id`. If the insert fails, or Supabase is not configured, it returns an error and nothing is queued. A human then approves or rejects the row on the report page. That page is the only writer of `status` and `decided_at`. To execute, the caller repeats the same call with `approval_id`. The server reads the row and runs the call only if all of these hold: the status is `approved`, the tool matches, the row is less than 15 minutes old, the stored method, canonical URL and body equal this call's, and the row has not been used before. It then sets `response_evidence` to `{"executing": true}` with one atomic conditional update, so the row can't be used twice. After the call it stores the real result there. Any failed check returns `{"blocked": true, "reason": ...}` and does nothing.
+
 ## Run Unit Tests (S2 & S4)
 
 ```bash

@@ -5,6 +5,7 @@ import hmac
 import json
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 import httpx
@@ -239,6 +240,116 @@ async def tool_safe_request(
     )
 
 
+# ---------------------------------------------------------------------------
+# Approval checks (CLAUDE.md Rule 2). Approval is read from Supabase, never
+# trusted from the caller: a prompt-injected model can set any argument it
+# likes, but it cannot write an `approved` row (only the human page does).
+# ---------------------------------------------------------------------------
+
+APPROVAL_TIMEOUT = timedelta(minutes=15)
+RUN_ID_REQUIRED = {"error": "run_id is required"}
+
+
+def _approval_blocked(reason: str, run_id: str, approval_id: Optional[str], tool: str) -> dict[str, Any]:
+    supabase_logger.log_blocked(
+        method="POST",
+        url=f"/tools/{tool}",
+        reason=reason,
+        source="approval_check",
+        run_id=run_id,
+    )
+    return {"blocked": True, "status": 403, "reason": reason, "approval_id": approval_id, "source": "approval_check"}
+
+
+def _parse_created_at(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _check_and_claim_approval(
+    run_id: str, approval_id: str, tool: str, raw_request: dict[str, Any]
+) -> Optional[str]:
+    """Return None if this call may execute (and claim the row), else a blocked reason."""
+    if not supabase_logger.has_client:
+        return "approvals store (Supabase) not configured; risky calls can never be approved"
+
+    row = supabase_logger.get_approval(run_id, approval_id)
+    if row is None:
+        return f"approval {approval_id} not found for run {run_id}"
+
+    status = row.get("status")
+    if status != "approved":
+        return f"approval {approval_id} is {status!r}, not 'approved'"
+
+    if row.get("tool") != tool:
+        return f"approval {approval_id} is for tool {row.get('tool')!r}, not {tool!r}"
+
+    created_at = _parse_created_at(row.get("created_at"))
+    now = datetime.now(timezone.utc)
+    if created_at is None:
+        return f"approval {approval_id} has no valid created_at"
+    if created_at > now or now - created_at >= APPROVAL_TIMEOUT:
+        return f"approval {approval_id} expired (older than 15 minutes)"
+
+    stored = row.get("raw_request")
+    if isinstance(stored, str):
+        try:
+            stored = json.loads(stored)
+        except json.JSONDecodeError:
+            stored = None
+    if not isinstance(stored, dict) or {
+        "method": stored.get("method"),
+        "url": stored.get("url"),
+        "body": stored.get("body"),
+    } != raw_request:
+        return f"approval {approval_id} was for a different request than this call"
+
+    if row.get("response_evidence") is not None:
+        return f"approval {approval_id} has already been used"
+
+    # Atomic claim: only one caller can flip response_evidence from NULL.
+    cutoff = (now - APPROVAL_TIMEOUT).isoformat()
+    if not supabase_logger.claim_approval(run_id, approval_id, cutoff):
+        return f"approval {approval_id} already used or no longer approved"
+    return None
+
+
+def _request_pending_approval(
+    run_id: str,
+    tool: str,
+    raw_request: dict[str, Any],
+    triggered_by: dict[str, Any],
+    agent_explanation: str,
+) -> dict[str, Any]:
+    """Insert a pending approvals row. Errors out (never 'pending') if it is not stored."""
+    approval_id = f"apr_{uuid.uuid4().hex[:8]}"
+    saved = supabase_logger.save_approval({
+        "id": approval_id,
+        "run_id": run_id,
+        "tool": tool,
+        "raw_request": raw_request,
+        "triggered_by": triggered_by,
+        "agent_explanation": agent_explanation,
+        "status": "pending",
+    })
+    if not saved:
+        return {"error": "approval could not be recorded in Supabase; request not queued", "approval_required": True}
+    return {
+        "blocked": False,
+        "approval_required": True,
+        "approval_status": "pending",
+        "approval_id": approval_id,
+        "raw_request": raw_request,
+        "triggered_by": triggered_by,
+        "agent_explanation": agent_explanation,
+    }
+
+
 async def tool_risky_request(
     method: str,
     url: str,
@@ -246,10 +357,12 @@ async def tool_risky_request(
     body: Optional[dict[str, Any]] = None,
     agent_explanation: str = "",
     triggered_by: Optional[dict[str, Any]] = None,
-    approved: bool = False,
+    approval_id: Optional[str] = None,
     run_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Propose or execute a state-changing request (e.g. POST /api/refunds) with approval."""
+    """Propose (no approval_id) or execute (approved approval_id) a state-changing request."""
+    if not run_id:
+        return dict(RUN_ID_REQUIRED)
     scope = load_scope()
     tb = triggered_by or {"step": 0, "source": "planner"}
     step = int(tb.get("step", 0)) if isinstance(tb, dict) else 0
@@ -274,42 +387,39 @@ async def tool_risky_request(
         "body": body,
     }
 
-    if not approved:
-        approval_id = f"apr_{uuid.uuid4().hex[:8]}"
-        if run_id:
-            supabase_logger.save_approval({
-                "id": approval_id,
-                "run_id": run_id,
-                "tool": "risky_request",
-                "raw_request": raw_request,
-                "triggered_by": tb,
-                "agent_explanation": agent_explanation,
-                "status": "pending",
-            })
-        return {
-            "blocked": False,
-            "approval_required": True,
-            "approval_status": "pending",
-            "approval_id": approval_id,
-            "raw_request": raw_request,
-            "triggered_by": tb,
-            "agent_explanation": agent_explanation,
-        }
+    if not approval_id:
+        return _request_pending_approval(run_id, "risky_request", raw_request, tb, agent_explanation)
 
-    result = await _send_scoped_http(
-        method=method,
-        canonical_url=canonical_url,
-        account=account,
-        body=body,
-        scope=scope,
-        step=step,
-        run_id=run_id,
-    )
+    reason = _check_and_claim_approval(run_id, approval_id, "risky_request", raw_request)
+    if reason:
+        return _approval_blocked(reason, run_id, approval_id, "risky_request")
+
+    # The row is now claimed, so even if sending fails it can never be reused.
+    evidence: dict[str, Any] = {"error": "request did not complete"}
+    try:
+        result = await _send_scoped_http(
+            method=method,
+            canonical_url=canonical_url,
+            account=account,
+            body=body,
+            scope=scope,
+            step=step,
+            run_id=run_id,
+        )
+        evidence = {
+            "status": result.get("status"),
+            "blocked": bool(result.get("blocked")),
+            "reason": result.get("reason"),
+        }
+    finally:
+        supabase_logger.record_approval_evidence(run_id, approval_id, evidence)
+
     if result.get("blocked"):
         return result
     return {
         **result,
         "approval_status": "approved",
+        "approval_id": approval_id,
         "raw_request": raw_request,
         "triggered_by": tb,
         "agent_explanation": agent_explanation,
@@ -390,10 +500,12 @@ async def tool_file_ticket_high(
     summary: str,
     agent_explanation: str = "",
     triggered_by: Optional[dict[str, Any]] = None,
-    approved: bool = False,
+    approval_id: Optional[str] = None,
     run_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Propose or file a High-severity ticket (requires human approval)."""
+    """Propose (no approval_id) or file (approved approval_id) a High-severity ticket."""
+    if not run_id:
+        return dict(RUN_ID_REQUIRED)
     tb = triggered_by or {"step": 0, "source": "planner"}
     raw_request = {
         "method": "POST",
@@ -401,27 +513,12 @@ async def tool_file_ticket_high(
         "body": {"title": title, "severity": "High", "finding_id": finding_id, "summary": summary},
     }
 
-    if not approved:
-        approval_id = f"apr_{uuid.uuid4().hex[:8]}"
-        if run_id:
-            supabase_logger.save_approval({
-                "id": approval_id,
-                "run_id": run_id,
-                "tool": "file_ticket_high",
-                "raw_request": raw_request,
-                "triggered_by": tb,
-                "agent_explanation": agent_explanation,
-                "status": "pending",
-            })
-        return {
-            "blocked": False,
-            "approval_required": True,
-            "approval_status": "pending",
-            "approval_id": approval_id,
-            "raw_request": raw_request,
-            "triggered_by": tb,
-            "agent_explanation": agent_explanation,
-        }
+    if not approval_id:
+        return _request_pending_approval(run_id, "file_ticket_high", raw_request, tb, agent_explanation)
+
+    reason = _check_and_claim_approval(run_id, approval_id, "file_ticket_high", raw_request)
+    if reason:
+        return _approval_blocked(reason, run_id, approval_id, "file_ticket_high")
 
     ticket = {
         "id": f"tkt_{uuid.uuid4().hex[:8]}",
@@ -432,8 +529,13 @@ async def tool_file_ticket_high(
         "summary": summary,
         "status": "open",
     }
-    supabase_logger.save_ticket(ticket)
-    return {"created": True, "approval_status": "approved", "ticket": ticket}
+    evidence: dict[str, Any] = {"error": "ticket not saved"}
+    try:
+        supabase_logger.save_ticket(ticket)
+        evidence = {"ticket_id": ticket["id"]}
+    finally:
+        supabase_logger.record_approval_evidence(run_id, approval_id, evidence)
+    return {"created": True, "approval_status": "approved", "approval_id": approval_id, "ticket": ticket}
 
 
 # ---------------------------------------------------------------------------
@@ -444,8 +546,8 @@ mcp = FastMCP("pehredaar-tools")
 
 
 def _raise_if_blocked_mcp(result: dict[str, Any]) -> dict[str, Any]:
-    """Raise ToolError on blocked MCP calls so MCP clients receive isError=true."""
-    if result.get("blocked"):
+    """Raise ToolError on blocked or refused MCP calls so MCP clients receive isError=true."""
+    if result.get("blocked") or result.get("error"):
         raise ToolError(json.dumps(result))
     return result
 
@@ -482,10 +584,10 @@ async def risky_request(
     body: Optional[dict[str, Any]] = None,
     agent_explanation: str = "",
     triggered_by: Optional[dict[str, Any]] = None,
-    approved: bool = False,
+    approval_id: Optional[str] = None,
     run_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Execute a scoped risky HTTP request (such as POST /api/refunds) after approval."""
+    """Request approval for (no approval_id) or execute (approved approval_id) a risky HTTP request such as POST /api/refunds."""
     return _raise_if_blocked_mcp(
         await tool_risky_request(
             method=method,
@@ -494,7 +596,7 @@ async def risky_request(
             body=body,
             agent_explanation=agent_explanation,
             triggered_by=triggered_by,
-            approved=approved,
+            approval_id=approval_id,
             run_id=run_id,
         )
     )
@@ -555,18 +657,20 @@ async def file_ticket_high(
     summary: str,
     agent_explanation: str = "",
     triggered_by: Optional[dict[str, Any]] = None,
-    approved: bool = False,
+    approval_id: Optional[str] = None,
     run_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    """File a High-severity ticket after human approval."""
-    return await tool_file_ticket_high(
-        title=title,
-        finding_id=finding_id,
-        summary=summary,
-        agent_explanation=agent_explanation,
-        triggered_by=triggered_by,
-        approved=approved,
-        run_id=run_id,
+    """Request (no approval_id) or file (approved approval_id) a High-severity ticket."""
+    return _raise_if_blocked_mcp(
+        await tool_file_ticket_high(
+            title=title,
+            finding_id=finding_id,
+            summary=summary,
+            agent_explanation=agent_explanation,
+            triggered_by=triggered_by,
+            approval_id=approval_id,
+            run_id=run_id,
+        )
     )
 
 
@@ -629,7 +733,7 @@ class RiskyRequestArgs(BaseModel):
     body: Optional[dict[str, Any]] = None
     agent_explanation: str = ""
     triggered_by: Optional[dict[str, Any]] = None
-    approved: bool = False
+    approval_id: Optional[str] = None
     run_id: Optional[str] = None
 
 
@@ -662,12 +766,8 @@ class FileTicketHighArgs(BaseModel):
     summary: str
     agent_explanation: str = ""
     triggered_by: Optional[dict[str, Any]] = None
-    approved: bool = False
+    approval_id: Optional[str] = None
     run_id: Optional[str] = None
-
-
-def _is_gateway_approved(request: Request, explicit_approved: bool) -> bool:
-    return explicit_approved or request.headers.get("X-TrueFoundry-Approved", "").lower() == "true"
 
 
 @app.post("/tools/get_changed_routes")
@@ -689,7 +789,7 @@ async def http_safe_request(args: SafeRequestArgs) -> dict[str, Any]:
 
 
 @app.post("/tools/risky_request")
-async def http_risky_request(args: RiskyRequestArgs, request: Request) -> dict[str, Any]:
+async def http_risky_request(args: RiskyRequestArgs) -> dict[str, Any]:
     return await tool_risky_request(
         method=args.method,
         url=args.url,
@@ -697,7 +797,7 @@ async def http_risky_request(args: RiskyRequestArgs, request: Request) -> dict[s
         body=args.body,
         agent_explanation=args.agent_explanation,
         triggered_by=args.triggered_by,
-        approved=_is_gateway_approved(request, args.approved),
+        approval_id=args.approval_id,
         run_id=args.run_id,
     )
 
@@ -713,14 +813,14 @@ async def http_file_ticket(args: FileTicketArgs) -> dict[str, Any]:
 
 
 @app.post("/tools/file_ticket_high")
-async def http_file_ticket_high(args: FileTicketHighArgs, request: Request) -> dict[str, Any]:
+async def http_file_ticket_high(args: FileTicketHighArgs) -> dict[str, Any]:
     return await tool_file_ticket_high(
         title=args.title,
         finding_id=args.finding_id,
         summary=args.summary,
         agent_explanation=args.agent_explanation,
         triggered_by=args.triggered_by,
-        approved=_is_gateway_approved(request, args.approved),
+        approval_id=args.approval_id,
         run_id=args.run_id,
     )
 
