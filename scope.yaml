@@ -1,0 +1,10 @@
+hosts: [triplite-pehredaar.vercel.app]   # triplite.vercel.app is a real third-party site
+paths: [/api/login, /api/hotels/*, /api/bookings/*, /api/refunds, /api/coupons/apply]
+methods: [GET, POST]
+# risky_paths must be a subset of paths. Routes not in paths (payments,
+# booking creation, admin) do not exist in TripLite and are blocked by default.
+risky_paths: [/api/refunds]
+rate_per_second: 5
+accounts: [tester1, tester2, tester3, tester4, tester5]
+max_minutes: 20
+max_steps: 25

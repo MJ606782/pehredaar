@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: pehredaar-tools
+    runtime: python
+    buildCommand: pip install -r tools/requirements.txt
+    startCommand: uvicorn server:app --app-dir tools --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: SCOPE_PATH
+        value: scope.yaml
+      - key: TARGET_BASE_URL
+        value: https://triplite-pehredaar.vercel.app
+      - key: X_GATEWAY_SECRET
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
